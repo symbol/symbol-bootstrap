@@ -56,10 +56,27 @@ if [ -e "$dataDirectory/$application.lock" ]; then
 
   touch "$dataDirectory/$application-recovery.started"
 
+  # A running $theOtherApplication polls for this recovery marker every 5 seconds and shuts
+  # itself down when it sees one (see the supervision loop at the bottom of this script), which
+  # removes its own .started marker. So if that marker is still here after the timeout below,
+  # its owner is not running the supervision loop: the marker was left behind by a process that
+  # died without running its cleanup trap (SIGKILL, "docker kill", an OOM kill). Waiting on it
+  # forever wedges this container with no further output, so time the wait out, say why, drop
+  # the stale marker and carry on into recovery.
+  waitForOtherToExitTimeoutSeconds=${SYMBOL_BOOTSTRAP_OTHER_EXIT_TIMEOUT_SECONDS:-60}
+  waitForOtherToExitElapsedSeconds=0
   while [ -f "$dataDirectory/$theOtherApplication.started" ] ;
   do
+    if [ "$waitForOtherToExitElapsedSeconds" -ge "$waitForOtherToExitTimeoutSeconds" ]; then
+      echo "!!!! $theOtherApplication.started is still present after ${waitForOtherToExitTimeoutSeconds}s"
+      echo "!!!! treating it as stale - its owner cannot be running the supervision loop - and removing it"
+      rm -f "$dataDirectory/$theOtherApplication.started"
+      break
+    fi
+
     echo "Waiting for $theOtherApplication to exit"
     sleep 1
+    waitForOtherToExitElapsedSeconds=$((waitForOtherToExitElapsedSeconds + 1))
   done
 
   try
